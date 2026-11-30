@@ -71,6 +71,10 @@ fun main(args: Array<String>) {
             "keys     = " + HotkeyAction.entries.joinToString { "${it.label}:${PcSettings().hotkeyOf(it).label}" }
         )
         println("search   = ${SearchKind.entries.joinToString { it.label }}")
+        println(
+            "bubble   = " + (if (PcSettings().bubbleEnabled) "默认开启" else "默认关闭") +
+                "｜框选字体 = " + UiFont.describe()
+        )
         println("shield   = ${if (ScreenShield.isWindows) "Windows（支持防录屏）" else "非 Windows，防录屏不可用"}")
         println("parser   = '答案：ABD' -> ${AnswerParser.lettersOf("答案：ABD")}")
         println("parser   = '选 B'     -> ${AnswerParser.lettersOf("选 B")}")
@@ -352,6 +356,7 @@ private fun OperationPane(state: AppState) {
         InfoRow("处理方式", settings.route.label)
         InfoRow("模型", settings.visionModel.ifBlank { "未配置" })
         InfoRow("录音音源", options.label)
+        InfoRow("作答浮窗", if (settings.bubbleEnabled) "已开启" else "已关闭")
         InfoRow("防录屏", if (settings.screenProtectionEnabled) "已开启" else "已关闭")
         if (!options.any) {
             Text(
@@ -496,6 +501,8 @@ private fun SettingsWindow(state: AppState) {
                     SectionDivider()
                     RouteSection(state)
                     SectionDivider()
+                    DisplaySection(state)
+                    SectionDivider()
                     HotkeySection(state)
                     SectionDivider()
                     VoiceSection(state)
@@ -596,6 +603,33 @@ private fun RouteSection(state: AppState) {
                         fontSize = 12.sp
                     )
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun DisplaySection(state: AppState) {
+    val settings = state.settings
+
+    Text("界面", style = MaterialTheme.typography.titleSmall)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Switch(
+            checked = settings.bubbleEnabled,
+            onCheckedChange = { enabled ->
+                state.updateSettings { it.copy(bubbleEnabled = enabled) }
+                // 关掉时顺手把已经在屏幕上的那颗也收掉，不用等它自己超时
+                if (!enabled) state.bubbleVisible = false
+            }
+        )
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text("作答后弹出悬浮窗", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                "默认开启：答案出现在右下角的小浮窗上，15 秒后自动消失，点一下复制答案。" +
+                    "关掉后只在主窗口里显示答案。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -863,8 +897,10 @@ private fun PromptSection(state: AppState) {
 
 @Composable
 private fun BubbleWindow(state: AppState) {
-    LaunchedEffect(state.bubbleVisible, state.answer) {
-        if (state.bubbleVisible) {
+    val visible = state.bubbleVisible && state.settings.bubbleEnabled
+
+    LaunchedEffect(visible, state.answer) {
+        if (visible) {
             delay(15_000)
             state.bubbleVisible = false
         }
@@ -872,7 +908,7 @@ private fun BubbleWindow(state: AppState) {
 
     Window(
         onCloseRequest = { state.bubbleVisible = false },
-        visible = state.bubbleVisible,
+        visible = visible,
         title = BUBBLE_WINDOW_TITLE,
         state = rememberWindowState(
             position = WindowPosition(Alignment.BottomEnd),
@@ -883,7 +919,7 @@ private fun BubbleWindow(state: AppState) {
         resizable = false,
         alwaysOnTop = true
     ) {
-        ApplyScreenGuard(state, BUBBLE_WINDOW_TITLE, visible = state.bubbleVisible)
+        ApplyScreenGuard(state, BUBBLE_WINDOW_TITLE, visible = visible)
         MaterialTheme {
             Box(modifier = Modifier.fillMaxSize().padding(10.dp)) {
                 Column(
@@ -986,10 +1022,16 @@ private fun ColumnScope.ResultBody(state: AppState) {
             state.answer.isNotBlank() -> SelectableMarkdown(state.answer)
             state.busy -> Text("处理中…", fontSize = 14.sp)
             else -> Text(
-                "${state.settings.hotkeyCapture.label} 截一张图作答，" +
-                    "${state.settings.hotkeyRecord.label} 录音后作答。\n" +
-                    "答案会同时出现在托盘图标和右下角浮窗上。\n" +
-                    "模型、音源、快捷键、联网搜索等都在右上角「设置」里。",
+                buildString {
+                    append("${state.settings.hotkeyCapture.label} 截一张图作答，")
+                    append("${state.settings.hotkeyRecord.label} 录音后作答。\n")
+                    if (state.settings.bubbleEnabled) {
+                        append("答案会同时出现在托盘图标和右下角浮窗上。\n")
+                    } else {
+                        append("答案会同时出现在托盘图标上（浮窗已在设置里关闭）。\n")
+                    }
+                    append("模型、音源、快捷键、联网搜索等都在右上角「设置」里。")
+                },
                 fontSize = 14.sp
             )
         }
@@ -1017,8 +1059,17 @@ private fun ColumnScope.ResultBody(state: AppState) {
         OutlinedButton(onClick = { state.regenerate() }, enabled = !state.busy && state.answer.isNotBlank()) {
             Text("重新生成")
         }
-        OutlinedButton(onClick = { state.bubbleVisible = !state.bubbleVisible }) {
-            Text(if (state.bubbleVisible) "隐藏浮窗" else "显示浮窗")
+        OutlinedButton(
+            onClick = { state.bubbleVisible = !state.bubbleVisible },
+            enabled = state.settings.bubbleEnabled
+        ) {
+            Text(
+                when {
+                    !state.settings.bubbleEnabled -> "浮窗已关闭"
+                    state.bubbleVisible -> "隐藏浮窗"
+                    else -> "显示浮窗"
+                }
+            )
         }
         if (state.selectedHistory != null) {
             OutlinedButton(onClick = { state.closeHistory() }) { Text("退出历史") }

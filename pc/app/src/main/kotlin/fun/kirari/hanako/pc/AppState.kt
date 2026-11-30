@@ -12,6 +12,7 @@ import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.awt.image.BufferedImage
 import java.util.UUID
+import javax.swing.SwingUtilities
 
 /** 所有可变状态与动作集中在这里，UI 只做渲染，托盘/热键也调同一套方法。 */
 class AppState(private val scope: CoroutineScope) {
@@ -136,10 +137,29 @@ class AppState(private val scope: CoroutineScope) {
         captureNow(SolveRoute.MULTIMODAL_DIRECT)
     }
 
+    /**
+     * 弹出框选遮罩。
+     *
+     * 三个坑一起堵上：
+     * 1. 全局热键的回调跑在 jnativehook 原生线程上，Swing 窗口必须在事件派发线程创建，
+     *    否则偶发弹不出来 —— 统一丢回 EDT 再干活；
+     * 2. 上一次的遮罩要是被系统关掉（Alt+F4、全屏程序抢焦点），`selecting` 会卡在 true
+     *    把入口锁死，所以这里不拿它当闸门，而是先把旧窗口丢掉重开；
+     * 3. 遮罩显示失败要回滚，否则主窗已经藏了、遮罩又没出来，等于整个人间蒸发。
+     */
     fun startSelect() {
-        if (selecting || busy || recording) return
+        if (!SwingUtilities.isEventDispatchThread()) {
+            SwingUtilities.invokeLater { startSelect() }
+            return
+        }
+        if (busy || recording) return
+
+        selector?.let {
+            it.dismiss()
+            selector = null
+        }
         selecting = true
-        showMain = false
+
         val s = RegionSelector { region ->
             selecting = false
             selector = null
@@ -166,7 +186,16 @@ class AppState(private val scope: CoroutineScope) {
             }
         }
         selector = s
-        s.show()
+        val shown = s.show()
+        // 遮罩先出来再把主窗收走：反过来的话，万一遮罩建不出来就一个窗口都不剩了
+        if (shown) {
+            showMain = false
+        } else {
+            selecting = false
+            selector = null
+            showMain = true
+            status = "框选遮罩打不开：切到桌面再点一次"
+        }
     }
 
     fun captureClipboard() {
@@ -399,7 +428,8 @@ class AppState(private val scope: CoroutineScope) {
             result.answer.isBlank() -> "模型没有返回内容"
             else -> "已回答（未识别出选项字母）"
         }
-        bubbleVisible = true
+        // 浮窗总开关关掉时安静作答，只在主窗口里给结果
+        bubbleVisible = settings.bubbleEnabled
         tray?.update(
             result.letters.ifBlank { "✓" },
             buildString {

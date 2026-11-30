@@ -92,6 +92,14 @@ data class PcSettings(
     /** 固定截图区域；为空表示尚未框选。 */
     val region: Region? = null,
 
+    // ---- 界面 ----
+    /**
+     * 作答后是否弹出右下角悬浮窗，默认开启。
+     *
+     * 关掉后答案只出现在主窗口（和托盘图标）里，适合全屏做题时不想多一块浮窗挡着的场景。
+     */
+    val bubbleEnabled: Boolean = true,
+
     // ---- 录音音源 ----
     /**
      * 系统内录，默认开启。
@@ -203,6 +211,7 @@ data class PcSettings(
                 props["region.w"] = it.width.toString()
                 props["region.h"] = it.height.toString()
             }
+            props["bubbleEnabled"] = bubbleEnabled.toString()
             file.outputStream().use { props.store(it, "HanakoAI-EX PC") }
         }
     }
@@ -238,6 +247,7 @@ data class PcSettings(
                     ?: SolveRoute.MULTIMODAL_DIRECT,
                 systemPrompt = props.getProperty("systemPrompt") ?: DEFAULT_SOLVE_PROMPT,
                 region = readRegion(props),
+                bubbleEnabled = props.getProperty("bubbleEnabled")?.toBooleanStrictOrNull() ?: true,
                 systemAudioEnabled = readSystemEnabled(props),
                 micEnabled = readMicEnabled(props),
                 transcriptionBaseUrl = props.getProperty("transcriptionBaseUrl")
